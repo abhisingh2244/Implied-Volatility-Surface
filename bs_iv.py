@@ -74,8 +74,61 @@ def implied_vol(
 
 
 def vega(S, K, T, r, sigma, q=0.0):
-    """Black-Scholes vega, used for weighting/quality filtering."""
+    """Black-Scholes vega: sensitivity of price to a 1.0 (100%) change in vol.
+    Convention: divide by 100 if you want the 'per 1 vol point' number traders quote."""
     if T <= 0 or sigma <= 0:
         return 0.0
     d1 = (np.log(S / K) + (r - q + 0.5 * sigma ** 2) * T) / (sigma * np.sqrt(T))
     return S * np.exp(-q * T) * norm.pdf(d1) * np.sqrt(T)
+
+
+def delta(S, K, T, r, sigma, q=0.0, option_type="call"):
+    """Black-Scholes delta: sensitivity of price to a $1 change in spot."""
+    if T <= 0 or sigma <= 0:
+        if option_type == "call":
+            return 1.0 if S > K else 0.0
+        else:
+            return -1.0 if S < K else 0.0
+    d1 = (np.log(S / K) + (r - q + 0.5 * sigma ** 2) * T) / (sigma * np.sqrt(T))
+    if option_type == "call":
+        return np.exp(-q * T) * norm.cdf(d1)
+    else:
+        return -np.exp(-q * T) * norm.cdf(-d1)
+
+
+def gamma(S, K, T, r, sigma, q=0.0):
+    """Black-Scholes gamma: sensitivity of delta to a $1 change in spot.
+    Same for calls and puts (put-call parity: their deltas differ by a
+    constant, so the derivative of delta w.r.t. spot is identical)."""
+    if T <= 0 or sigma <= 0:
+        return 0.0
+    d1 = (np.log(S / K) + (r - q + 0.5 * sigma ** 2) * T) / (sigma * np.sqrt(T))
+    return np.exp(-q * T) * norm.pdf(d1) / (S * sigma * np.sqrt(T))
+
+
+def theta(S, K, T, r, sigma, q=0.0, option_type="call"):
+    """Black-Scholes theta: sensitivity of price to the passage of time,
+    expressed per year (divide by 365 for the 'per calendar day' number
+    traders usually quote)."""
+    if T <= 0 or sigma <= 0:
+        return 0.0
+    d1 = (np.log(S / K) + (r - q + 0.5 * sigma ** 2) * T) / (sigma * np.sqrt(T))
+    d2 = d1 - sigma * np.sqrt(T)
+    term1 = -S * np.exp(-q * T) * norm.pdf(d1) * sigma / (2 * np.sqrt(T))
+    if option_type == "call":
+        term2 = -r * K * np.exp(-r * T) * norm.cdf(d2)
+        term3 = q * S * np.exp(-q * T) * norm.cdf(d1)
+    else:
+        term2 = r * K * np.exp(-r * T) * norm.cdf(-d2)
+        term3 = -q * S * np.exp(-q * T) * norm.cdf(-d1)
+    return term1 + term2 + term3
+
+
+def compute_greeks(S, K, T, r, sigma, q=0.0, option_type="call"):
+    """Convenience wrapper: returns all Greeks as a dict for one contract."""
+    return {
+        "delta": delta(S, K, T, r, sigma, q, option_type),
+        "gamma": gamma(S, K, T, r, sigma, q),
+        "vega": vega(S, K, T, r, sigma, q),
+        "theta": theta(S, K, T, r, sigma, q, option_type),
+    }

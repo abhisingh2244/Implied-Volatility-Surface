@@ -45,11 +45,17 @@ def cubic_spline_surface(df, n_strike=60, n_T=40):
     return K_mesh, T_mesh, iv_cubic
 
 
-def svi_surface(df, n_strike=60, n_T=40):
+def svi_surface(df, n_strike=60, n_T=40, forward_by_T=None):
     """
     Fit SVI per expiry, then build a smooth surface by:
       (a) evaluating each fitted SVI slice on a common strike grid, and
       (b) linearly interpolating those slice-vols across T.
+
+    forward_by_T : optional dict {T: forward_price}. If not provided,
+        falls back to spot as a proxy for the forward (fine for short-dated
+        equity index options; for dividend-heavy or longer-dated names,
+        pass parity.implied_forward_per_expiry(...) results instead --
+        it materially changes the fitted skew for those cases).
 
     Returns K_mesh, T_mesh, iv_surface, and a dict of per-expiry fit info
     (params + whether the butterfly-arbitrage check passed) for diagnostics.
@@ -65,7 +71,10 @@ def svi_surface(df, n_strike=60, n_T=40):
 
     for T in expiries:
         sub = df[df["T"] == T]
-        forward = sub["spot"].iloc[0]  # simplifying: ignoring small r,q drift
+        if forward_by_T is not None and T in forward_by_T:
+            forward = forward_by_T[T]
+        else:
+            forward = sub["spot"].iloc[0]  # fallback proxy
         params = fit_svi_slice(sub["strike"].values, sub["iv"].values, T, forward)
 
         if params is None:

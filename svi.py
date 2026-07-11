@@ -97,3 +97,56 @@ def check_butterfly_arbitrage(params):
     """
     a, b, rho, m, sigma = params
     return b * (1 + abs(rho)) <= 4.0 + 1e-9
+
+
+def check_calendar_arbitrage(fit_diagnostics, forward_by_T, n_check_strikes=40):
+    """
+    Calendar-spread (term-structure) no-arbitrage check: total implied
+    variance w(K, T) = sigma(K,T)^2 * T must be non-decreasing in T for
+    every fixed strike K. If it dips, that strike/expiry pair implies a
+    negative forward variance between the two expiries -- a static
+    arbitrage (sell the short-dated option, buy the long-dated one, lock
+    in a risk-free profit under Black-Scholes assumptions).
+
+    fit_diagnostics : dict {T: {"success": bool, "params": [...]}} as
+                       returned by surface.svi_surface()
+    forward_by_T : dict {T: forward_price} -- use parity.implied_forward_per_expiry
+                   if available, otherwise spot as a fallback proxy.
+
+    Returns a list of violation dicts: {T1, T2, strike, w1, w2, gap}
+    for every (adjacent expiry, strike) pair where variance decreased.
+    """
+    fitted = {
+        T: d["params"] for T, d in fit_diagnostics.items() if d.get("success")
+    }
+    expiries = sorted(fitted.keys())
+    if len(expiries) < 2:
+        return []
+
+    # Common strike grid spanning all forwards, evaluated in log-moneyness
+    # terms per-expiry (since each expiry can have its own forward).
+    all_forwards = [forward_by_T.get(T) for T in expiries if forward_by_T.get(T)]
+    if not all_forwards:
+        return []
+    ref_forward = np.median(all_forwards)
+    strikes = np.linspace(ref_forward * 0.8, ref_forward * 1.2, n_check_strikes)
+
+    violations = []
+    for T1, T2 in zip(expiries[:-1], expiries[1:]):
+        F1 = forward_by_T.get(T1, ref_forward)
+        F2 = forward_by_T.get(T2, ref_forward)
+
+        k1 = np.log(strikes / F1)
+        k2 = np.log(strikes / F2)
+
+        w1 = svi_total_variance(k1, fitted[T1])
+        w2 = svi_total_variance(k2, fitted[T2])
+
+        bad = w2 < w1 - 1e-6  # small numerical tolerance
+        for K, w1_, w2_ in zip(strikes[bad], w1[bad], w2[bad]):
+            violations.append({
+                "T1": T1, "T2": T2, "strike": K,
+                "w1": w1_, "w2": w2_, "gap": w2_ - w1_,
+            })
+
+    return violations
